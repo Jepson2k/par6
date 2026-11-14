@@ -222,3 +222,80 @@ fn telemetry_without_encoder_updates_cannot_complete_a_stream_release() {
         );
     }
 }
+
+/// A shaped stream is stepped off the RT thread, a target for every tick,
+/// and reaches the RT late and unevenly: none in one tick, two ticks' worth
+/// in the next. What the RT commands still advances by the profile's own
+/// step every tick, and ends where the profile ends.
+#[test]
+fn a_shaped_stream_that_lands_unevenly_is_commanded_evenly() {
+    let mut rig = rig_with_cutoff(0.0, 1.0);
+    let speed = 0.2;
+    let step = speed * DT;
+    let start = rig.snap();
+    let target = |p: u64, moving: bool| {
+        let mut q = start.q;
+        q[0] += step * p as f64;
+        let mut qd = [0.0; MAX_JOINTS];
+        if moving {
+            qd[0] = speed;
+        }
+        StreamSetpoint {
+            q,
+            qd,
+            tick: start.tick + p,
+            shaped: true,
+            ..Default::default()
+        }
+    };
+    let mut sent = 0;
+    let mut last = start.q[0];
+    let mut steps = Vec::new();
+    for t in 1..=30u64 {
+        // Every third tick the newest target is late and lands with the
+        // next one.
+        let newest = if t % 3 == 0 { t - 2 } else { t - 1 };
+        while sent <= newest {
+            rig.handles.stream.send(&target(sent, true));
+            sent += 1;
+        }
+        rig.tick();
+        let now = rig.snap().q_commanded[0];
+        steps.push(now - last);
+        last = now;
+    }
+    for (t, moved) in steps.iter().enumerate().skip(2) {
+        assert!(
+            (moved - step).abs() < 0.02 * step,
+            "tick {}: commanded {moved:.6} rad for a profile step of {step:.6}: {steps:.5?}",
+            t + 1
+        );
+    }
+
+    // The trackers are anchored somewhere else while the profile is still
+    // moving, as a simulator teleport does: the target from before is not
+    // carried on from there.
+    rig.core.reseed_motion_targets();
+    rig.tick();
+    let anchored = rig.snap();
+    assert!(
+        (anchored.q_commanded[0] - anchored.q[0]).abs() < 1e-6,
+        "an arm anchored where it is was commanded {:.6} rad away, after the target it had left",
+        anchored.q_commanded[0] - anchored.q[0]
+    );
+
+    // The profile comes to rest: nothing is carried past its last target.
+    let end = target(sent - 1, false);
+    let rest = StreamSetpoint {
+        tick: rig.snap().tick,
+        ..end
+    };
+    rig.handles.stream.send(&rest);
+    for _ in 0..5 {
+        rig.tick();
+    }
+    assert!(
+        (rig.snap().q_commanded[0] - end.q[0]).abs() < 1e-9,
+        "a profile at rest is commanded where it stopped"
+    );
+}

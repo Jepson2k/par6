@@ -82,6 +82,10 @@ struct BootConfig {
 /// equality test there leaves STREAM open forever on an arm that has
 /// visibly stopped.
 const STREAM_REST_RAD_S: f64 = 1e-9;
+/// A shaped target is carried along its velocity at most this many ticks
+/// past the one it was produced for: its producer is a tick or two behind,
+/// and one that has fallen further behind is not guessed for.
+const STREAM_CARRY_TICKS: u64 = 3;
 /// The arm became homed: a rising chord, G5 B5 D6 G6.
 const TUNE_HOMED: [Note; 4] = [
     Note { hz: 784, ms: 90 },
@@ -581,6 +585,19 @@ pub struct StreamSetpoint {
     /// line. Such a setpoint goes to a clamp-only tracker instead, so
     /// the soft limits still bind and nothing reshapes the path.
     pub shaped: bool,
+    /// For a shaped target: the joint velocity its profile carries there
+    /// \[rad/s\], and the control tick it is the target for.
+    ///
+    /// A shaped stream is stepped off the RT thread, once for every tick
+    /// it sees pass, so its targets arrive a tick or two late and
+    /// unevenly: none in one tick, two ticks' worth in the next. Commanded
+    /// as they land, a steady move reached the drives as stop, go, go
+    /// twice as fast. The RT carries each target along its velocity to the
+    /// tick it is commanding, so what the drives get advances evenly.
+    /// `tick` 0 is an unstamped target, commanded as it is.
+    pub qd: [f64; MAX_JOINTS],
+    /// See [`Self::qd`].
+    pub tick: u64,
 }
 
 impl Default for StreamSetpoint {
@@ -590,6 +607,8 @@ impl Default for StreamSetpoint {
             speed: 1.0,
             accel: 1.0,
             shaped: false,
+            qd: [0.0; MAX_JOINTS],
+            tick: 0,
         }
     }
 }
@@ -853,6 +872,10 @@ pub struct RtCore<B: DriverBus> {
     /// The joint target the live tracker last commanded, so a handover
     /// between the two starts where the arm was actually sent.
     stream_commanded: [f64; MAX_JOINTS],
+    /// The newest shaped target, its velocity and the tick it is for;
+    /// tick 0 once the trackers were anchored anywhere else, so a target
+    /// from before is not carried on from there.
+    stream_carry: ([f64; MAX_JOINTS], [f64; MAX_JOINTS], u64),
     /// Fractions currently applied to the streaming executor's limits.
     stream_scale: (f64, f64),
     /// Acceleration fraction currently applied to the jog engine.
@@ -989,6 +1012,7 @@ impl<B: DriverBus> RtCore<B> {
             stream_shaped: hooks.stream_shaped,
             stream_is_shaped: false,
             stream_commanded: [0.0; MAX_JOINTS],
+            stream_carry: ([0.0; MAX_JOINTS], [0.0; MAX_JOINTS], 0),
             exec: ExecPlayback::new(
                 hooks.samples,
                 hooks.settle,
@@ -1597,6 +1621,7 @@ impl<B: DriverBus> RtCore<B> {
         self.exec.reseed_hold(&q);
         self.stream.activate(&q);
         self.stream_shaped.activate(&q);
+        self.stream_carry.2 = 0;
         self.stream_commanded = q;
         self.jog.activate(&q);
         self.q_target = q;
@@ -2257,6 +2282,7 @@ impl<B: DriverBus> RtCore<B> {
                         self.stream.release();
                     }
                     self.stream_released = true;
+                    self.stream_carry.2 = 0;
                 }
             }
             RtCommand::ExecSetPaused(paused) => self.exec.set_paused(paused),
@@ -2553,6 +2579,7 @@ impl<B: DriverBus> RtCore<B> {
             Mode::Stream => {
                 self.stream.activate(&self.q);
                 self.stream_shaped.activate(&self.q);
+                self.stream_carry.2 = 0;
                 self.stream_commanded = self.q;
                 // Until a setpoint says otherwise, a stream is
                 // joint-space and gets the rate limiter.
@@ -3351,7 +3378,8 @@ impl<B: DriverBus> RtCore<B> {
                     // low-pass would lag it off the path it was computed
                     // to follow, so it goes through untouched.
                     let target = if sp.shaped {
-                        sp.q
+                        self.stream_carry = (sp.q, sp.qd, sp.tick);
+                        self.carried_target(true).unwrap_or(sp.q)
                     } else {
                         self.filtered_target(&sp.q)
                     };
@@ -3370,6 +3398,10 @@ impl<B: DriverBus> RtCore<B> {
                     let raw = self.q_target;
                     let target = self.filtered_target(&raw);
                     self.stream.set_target(&target);
+                } else if self.stream_is_shaped {
+                    if let Some(target) = self.carried_target(false) {
+                        self.stream_shaped.set_target(&target);
+                    }
                 }
                 self.stream_window(applied);
                 let live: &mut dyn StreamTracker = if self.stream_is_shaped {
@@ -3531,6 +3563,20 @@ impl<B: DriverBus> RtCore<B> {
     }
 
     // ------------------------------------------------------------ snapshot
+
+    /// The newest shaped target carried along its velocity to this tick;
+    /// `None` for an unstamped one. One that just `landed` late is carried
+    /// as far as a target may be; one already commanded that far is left
+    /// where it is.
+    fn carried_target(&self, landed: bool) -> Option<[f64; MAX_JOINTS]> {
+        let (q, qd, tick) = self.stream_carry;
+        let ticks = self.tick.saturating_sub(tick);
+        if tick == 0 || (!landed && ticks > STREAM_CARRY_TICKS) {
+            return None;
+        }
+        let lead = ticks.min(STREAM_CARRY_TICKS) as f64 * self.dt;
+        Some(std::array::from_fn(|j| q[j] + qd[j] * lead))
+    }
 
     /// What the arm says through a motor: once as it becomes homed, once as
     /// a fault latches. A fault speaks first, and a drive that cannot play

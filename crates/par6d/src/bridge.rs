@@ -2170,6 +2170,8 @@ impl RtCommands for RtBridge {
                     speed: scale.0,
                     accel: scale.1,
                     shaped: false,
+
+                    ..Default::default()
                 });
                 sh.stream = Some(ActiveStream {
                     releasing: false,
@@ -3335,6 +3337,8 @@ pub(crate) fn housekeeping_loop(
                                 speed: a.scale.0,
                                 accel: a.scale.1,
                                 shaped: false,
+
+                                ..Default::default()
                             });
                             break 'stream;
                         }
@@ -3349,6 +3353,8 @@ pub(crate) fn housekeeping_loop(
                                         speed: a.scale.0,
                                         accel: a.scale.1,
                                         shaped: false,
+
+                                        ..Default::default()
                                     });
                                 }
                                 if snap.tick != a.still_tick {
@@ -3474,6 +3480,8 @@ pub(crate) fn housekeeping_loop(
                                     speed: STANDOFF_PLACEMENT_SCALE.0,
                                     accel: STANDOFF_PLACEMENT_SCALE.1,
                                     shaped: false,
+
+                                    ..Default::default()
                                 });
                                 a.servo_target = None;
                                 a.standoff = Some(Standoff::Placing {
@@ -3594,6 +3602,8 @@ pub(crate) fn housekeeping_loop(
                                     speed: STANDOFF_PLACEMENT_SCALE.0,
                                     accel: STANDOFF_PLACEMENT_SCALE.1,
                                     shaped: false,
+
+                                    ..Default::default()
                                 });
                                 break 'stream;
                             }
@@ -3643,6 +3653,8 @@ pub(crate) fn housekeeping_loop(
                                     speed: STANDOFF_PLACEMENT_SCALE.0,
                                     accel: STANDOFF_PLACEMENT_SCALE.1,
                                     shaped: false,
+
+                                    ..Default::default()
                                 });
                                 a.standoff = Some(Standoff::Placing {
                                     stop,
@@ -3803,6 +3815,8 @@ pub(crate) fn housekeeping_loop(
                                         speed: a.scale.0,
                                         accel: a.scale.1,
                                         shaped: false,
+
+                                        ..Default::default()
                                     });
                                 }
                             }
@@ -3879,6 +3893,8 @@ pub(crate) fn housekeeping_loop(
                                 speed: a.scale.0,
                                 accel: a.scale.1,
                                 shaped: false,
+
+                                ..Default::default()
                             });
                         }
                     }
@@ -3944,6 +3960,8 @@ pub(crate) fn housekeeping_loop(
                                                 // Already limited in
                                                 // cartesian space.
                                                 shaped: true,
+                                                qd,
+                                                tick: snap.tick,
                                             });
                                             // The ramp has run out and the
                                             // tool is stopped.
@@ -3984,6 +4002,8 @@ pub(crate) fn housekeeping_loop(
                                         speed: a.scale.0,
                                         accel: a.scale.1,
                                         shaped: true,
+
+                                        ..Default::default()
                                     });
                                 }
                             }
@@ -4041,6 +4061,8 @@ pub(crate) fn housekeeping_loop(
                                                 // must clamp it, not
                                                 // re-plan it.
                                                 shaped: true,
+                                                qd,
+                                                tick: snap.tick,
                                             });
                                             // The brake has run out; the
                                             // tool is at rest on its line.
@@ -4072,6 +4094,8 @@ pub(crate) fn housekeeping_loop(
                                         speed: a.scale.0,
                                         accel: a.scale.1,
                                         shaped: true,
+
+                                        ..Default::default()
                                     });
                                 }
                             }

@@ -313,6 +313,12 @@ Between planes:
 - streamed setpoints: a latest-wins slot instead of the channel — a jog stream faster
   than the tick rate would otherwise grow a backlog and keep jogging after the operator
   let go.
+  A cartesian jog or servo is stepped on `par6d-housekeeping`, once for every tick it
+  sees pass, so its targets land a tick or two late and unevenly: none in one tick, two
+  ticks' worth in the next. Each carries its joint velocity and the tick it is for, and
+  the RT loop carries it along that velocity to the tick it is commanding (three ticks at
+  most), so the drives get an even step every tick. Commanded as they landed, a steady
+  jog reached the wrist as stop, go, go twice as fast.
 - RT → everyone: latest-wins snapshot slots, fanned out by `par6d-tee`.
 
 **Where the tick rate comes from.** The tick period is a property of the bus, not of
